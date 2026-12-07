@@ -1,0 +1,15 @@
+# Build / artefak Arduino
+build/
+*.bin
+*.elf
+*.map
+*.hex
+
+# Editor & OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+
+# Kredensial lokal (jangan pernah di-commit)
+secrets.h
