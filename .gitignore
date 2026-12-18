@@ -11,5 +11,8 @@ build/
 Thumbs.db
 desktop.ini
 
+# MATLAB
+*.asv
+
 # Kredensial lokal (jangan pernah di-commit)
 secrets.h
