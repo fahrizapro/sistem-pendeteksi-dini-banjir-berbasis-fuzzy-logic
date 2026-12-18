@@ -61,182 +61,107 @@ baca sensor → fuzzifikasi → aturan Mamdani → defuzzifikasi (centroid)
 | Tinggi air | JSN-SR04T (median 5 sampel) | `tinggi = jarak_acuan − jarak_ukur + offset`, min 0, lalu dijepit 0–300 cm |
 | Curah hujan | Rain gauge tipping bucket | `intensitas = jumlah_tip × mm_per_tip × 3.600.000 / jendela_ms`; jendela 10 menit (minimum 2 menit setelah boot) |
 
-## Penjelasan Fuzzy Mamdani
+## Penjelasan Fuzzy (ringkas)
 
-Sistem memakai **Fuzzy Mamdani** dengan 2 input, 1 output, 3 himpunan fuzzy per
-variabel, dan 9 aturan. Implementasinya ada di `class FuzzyMamdani`
-(`flood_fuzzy.ino`, bagian 2) dan disimulasikan ulang di MATLAB
-(`simulasi_matlab/`).
+Fuzzy dipakai supaya batas status tidak kaku. Contoh: air setinggi 100 cm
+tidak langsung dianggap "Siaga", tetapi dinilai sebagian "Rendah" dan sebagian
+"Sedang". Dari penilaian itu dihitung satu skor 0–100.
 
-### Variabel & himpunan fuzzy
+| Variabel | Rentang | Himpunan fuzzy |
+|---|---|---|
+| Tinggi air (input) | 0–300 cm | Rendah, Sedang, Tinggi |
+| Curah hujan (input) | 0–50 mm/jam | Ringan, Sedang, Lebat |
+| Skor risiko (output) | 0–100 | Aman, Siaga, Bahaya |
 
-Fungsi keanggotaan memakai trapesium `{a, b, c, d}` (segitiga bila `b = c`,
-bahu bila `a = b` atau `c = d`):
+### Grafik himpunan fuzzy
 
-```
-naik  = (b > a) ? (x - a) / (b - a) : (x >= b ? 1 : 0)
-turun = (d > c) ? (d - x) / (d - c) : (x <= c ? 1 : 0)
-μ(x)  = clamp(min(naik, turun), 0, 1)
-```
+![Himpunan fuzzy](simulasi_matlab/hasil/himpunan_fuzzy.png)
 
-**Input 1 — Tinggi air (universe 0–300 cm)**
+- **Trapesium** dipakai di bahu (nilai paling rendah/tinggi).
+- **Segitiga** dipakai di himpunan tengah.
+- Sumbu Y (0–1) adalah derajat keanggotaan: makin dekat ke puncak, makin
+  besar nilainya. Contoh di grafik: air 150 cm → Sedang = 1.00; hujan
+  10 mm/jam → Sedang = 0.55, Lebat = 0.29.
 
-| Himpunan | Parameter `{a,b,c,d}` | μ = 1 pada | Keterangan |
-|---|---|---|---|
-| Rendah | `{0, 0, 60, 110}` | 0–60 cm | bahu kiri, turun 60→110 cm |
-| Sedang | `{80, 150, 150, 220}` | 150 cm | segitiga |
-| Tinggi | `{190, 240, 300, 300}` | 240–300 cm | bahu kanan, naik 190→240 cm |
-
-**Input 2 — Curah hujan (universe 0–50 mm/jam)**
-
-| Himpunan | Parameter `{a,b,c,d}` | μ = 1 pada | Keterangan |
-|---|---|---|---|
-| Ringan | `{0, 0, 2, 5}` | 0–2 mm/jam | bahu kiri, turun 2→5 mm/jam |
-| Sedang | `{2, 7.5, 7.5, 13}` | 7.5 mm/jam | segitiga |
-| Lebat | `{8, 15, 50, 50}` | 15–50 mm/jam | bahu kanan, naik 8→15 mm/jam |
-
-**Output — Skor risiko (universe 0–100)**
-
-| Himpunan | Parameter `{a,b,c,d}` | μ = 1 pada | Keterangan |
-|---|---|---|---|
-| Aman | `{0, 0, 20, 40}` | 0–20 | bahu kiri, turun 20→40 |
-| Siaga | `{30, 50, 50, 70}` | 50 | segitiga |
-| Bahaya | `{60, 80, 100, 100}` | 80–100 | bahu kanan, naik 60→80 |
-
-![Fungsi keanggotaan](simulasi_matlab/hasil/1_fungsi_keanggotaan.png)
-
-### Basis aturan (9 aturan)
-
-`RULES[tinggi air][curah hujan]`:
+### Aturan (9 aturan)
 
 | Tinggi air \ Curah hujan | Ringan | Sedang | Lebat |
 |---|---|---|---|
-| **Rendah** | Aman (R1) | Aman (R2) | Siaga (R3) |
-| **Sedang** | Siaga (R4) | Siaga (R5) | Bahaya (R6) |
-| **Tinggi** | Bahaya (R7) | Bahaya (R8) | Bahaya (R9) |
+| **Rendah** | Aman | Aman | Siaga |
+| **Sedang** | Siaga | Siaga | Bahaya |
+| **Tinggi** | Bahaya | Bahaya | Bahaya |
 
-- R1: IF air Rendah AND hujan Ringan THEN Aman
-- R2: IF air Rendah AND hujan Sedang THEN Aman
-- R3: IF air Rendah AND hujan Lebat THEN Siaga
-- R4: IF air Sedang AND hujan Ringan THEN Siaga
-- R5: IF air Sedang AND hujan Sedang THEN Siaga
-- R6: IF air Sedang AND hujan Lebat THEN Bahaya
-- R7: IF air Tinggi AND hujan Ringan THEN Bahaya
-- R8: IF air Tinggi AND hujan Sedang THEN Bahaya
-- R9: IF air Tinggi AND hujan Lebat THEN Bahaya
+Dibaca: "JIKA air Sedang DAN hujan Lebat MAKA Bahaya".
 
-### Tahapan inferensi
+### Cara menghitung skor
 
-1. **Fuzzifikasi** — hitung derajat keanggotaan `μ` tinggi air dan curah hujan
-   pada masing-masing himpunan.
-2. **Evaluasi aturan** — operator `AND` = `min`. Kekuatan tiap himpunan output
-   adalah nilai maksimum dari aturan yang menuju himpunan tersebut:
+1. **Fuzzifikasi** — ubah tinggi air dan curah hujan menjadi derajat
+   keanggotaan (0–1) di tiap himpunan.
+2. **Aturan** — untuk tiap aturan ambil nilai terkecil dari kedua input
+   (AND = min). Nilai terbesar per status menjadi kekuatan status itu.
+3. **Centroid** — potong fungsi output sesuai kekuatan tadi, gabungkan,
+   lalu ambil titik beratnya:
+
    ```
-   α_Aman   = max( min(Rendah, Ringan), min(Rendah, Sedang) )
-   α_Siaga  = max( min(Rendah, Lebat),  min(Sedang, Ringan), min(Sedang, Sedang) )
-   α_Bahaya = max( min(Sedang, Lebat),  min(Tinggi, Ringan),
-                   min(Tinggi, Sedang), min(Tinggi, Lebat) )
-   ```
-3. **Implikasi** — potong (*clip*) fungsi keanggotaan output dengan `min(α, μ(z))`.
-4. **Agregasi** — gabungkan ketiga output dengan `max`:
-   ```
-   μ_agg(z) = max( min(α_Aman, μ_Aman(z)),
-                   min(α_Siaga, μ_Siaga(z)),
-                   min(α_Bahaya, μ_Bahaya(z)) )
-   ```
-5. **Defuzzifikasi centroid** — titik berat area hasil agregasi, dihitung
-   diskret dengan langkah `0.1` (`RISK_STEP`):
-   ```
-   skor = Σ (z × μ_agg(z)) / Σ μ_agg(z),   z = 0, 0.1, 0.2, ..., 100
-   ```
-6. **Klasifikasi status** — membandingkan skor dengan ambang (default 35/65):
-   ```
-   skor < 35            → AMAN
-   35 <= skor < 65      → SIAGA
-   skor >= 65           → BAHAYA
+   skor = Σ (z × μ(z)) / Σ μ(z),   z = 0, 0.1, 0.2, ..., 100
    ```
 
-### Contoh perhitungan
+4. **Status** — bandingkan skor dengan ambang (default 35 dan 65).
 
-Tinggi air **150 cm**, curah hujan **10 mm/jam**:
+### Contoh
+
+Air **150 cm**, hujan **10 mm/jam**:
 
 | Langkah | Hasil |
 |---|---|
-| μ tinggi air | Rendah `0.00`, Sedang `1.00`, Tinggi `0.00` |
-| μ curah hujan | Ringan `0.00`, Sedang `0.545`, Lebat `0.286` |
-| Kekuatan aturan | α_Aman `0.000`, α_Siaga `0.545`, α_Bahaya `0.286` |
-| Centroid | **62.48** |
+| Derajat tinggi air | Rendah 0.00, Sedang 1.00, Tinggi 0.00 |
+| Derajat curah hujan | Ringan 0.00, Sedang 0.55, Lebat 0.29 |
+| Aturan aktif | R5 (Siaga) α=0.55, R6 (Bahaya) α=0.29 |
+| Skor | **62.48** |
 | Status | **SIAGA** (35 ≤ 62.48 < 65) |
 
-![Contoh inferensi](simulasi_matlab/hasil/2_contoh_inferensi.png)
+### Status dan anti-flapping
 
-### Contoh hasil untuk beberapa kondisi
+```
+skor < 35          → AMAN
+35 <= skor < 65    → SIAGA
+skor >= 65         → BAHAYA
+```
 
-| Tinggi air (cm) | Curah hujan (mm/jam) | Skor | Status |
-|---:|---:|---:|---|
-| 0 | 0 | 15.53 | AMAN |
-| 30 | 0 | 15.53 | AMAN |
-| 60 | 8 | 15.87 | AMAN |
-| 100 | 2 | 36.55 | SIAGA |
-| 150 | 10 | 62.48 | SIAGA |
-| 180 | 5 | 50.00 | SIAGA |
-| 200 | 25 | 81.42 | BAHAYA |
-| 240 | 10 | 82.61 | BAHAYA |
-| 300 | 50 | 84.47 | BAHAYA |
-
-> **Catatan:** karena batas support fungsi keanggotaan output, centroid tidak
-> pernah mencapai 0 atau 100. Skor efektif berada di kisaran **±15.5–84.5**.
-> Nilai ambang di luar kisaran itu (mis. `SET AS 10`) membuat status tertentu
-> tidak pernah tercapai.
-
-### Ambang & anti-flapping
-
-| Preset | `SET AS` (Aman→Siaga) | `SET SB` (Siaga→Bahaya) |
-|---|---:|---:|
-| `PRESET 1` | 30 | 60 |
-| `PRESET 2` (default) | 35 | 65 |
-| `PRESET 3` | 40 | 70 |
-
-- Ambang hanya mengubah klasifikasi skor; proses fuzzy tidak berubah.
-- **Status naik** (AMAN→SIAGA→BAHAYA) langsung diterapkan.
-- **Status turun** baru diterapkan setelah **3 siklus berturut-turut** stabil
-  (`STATUS_DOWN_CONFIRM = 3`, ±15 detik) untuk mencegah kedip-kedip
-  (*anti-flapping*).
-- Jika sensor ultrasonik gagal dibaca 3 siklus berturut-turut, status terakhir
-  dipertahankan dan dikirim peringatan sensor gagal.
-
-![Peta status](simulasi_matlab/hasil/4_peta_status.png)
+- Ambang bisa diubah lewat Serial: `SET AS`, `SET SB`, atau `PRESET 1|2|3`.
+- Status **naik** langsung; status **turun** menunggu 3 siklus (±15 detik)
+  supaya tidak kedip-kedip.
 
 ## Simulasi MATLAB
 
-Folder `simulasi_matlab/` berisi port langsung logika fuzzy firmware ke MATLAB
-(tanpa Fuzzy Logic Toolbox, butuh MATLAB R2016b atau lebih baru):
-
-| File | Isi |
-|---|---|
-| `flood_fuzzy_infer.m` | Fungsi inferensi Mamdani (identik dengan `FuzzyMamdani`) |
-| `fuzzy_flood_sim.m` | Script demo: tabel contoh, 5 grafik, perbandingan preset |
-| `hasil/*.png` | Grafik hasil simulasi |
-
-Jalankan `fuzzy_flood_sim.m` di MATLAB. Grafik yang dihasilkan:
-
-1. Fungsi keanggotaan input/output + basis aturan
-2. Contoh proses inferensi langkah demi langkah
-3. Permukaan skor fuzzy terhadap tinggi air & curah hujan
-4. Peta status AMAN/SIAGA/BAHAYA
-5. Simulasi deret waktu + efek anti-flapping
-
-Contoh pemakaian fungsi:
+Buka `simulasi_matlab/fuzzy_flood_sim.m`, ubah bagian paling atas:
 
 ```matlab
-[skor, status] = flood_fuzzy_infer(150, 10);
-% skor = 62.48, status = 1 (SIAGA)
-
-[skor, status, detail] = flood_fuzzy_infer(150, 10, 35, 65);
-% detail.muAir, detail.muRain, detail.strength, detail.agg, detail.z
+air_cm    = 150;   % tinggi air (cm), 0 - 300
+hujan_mmh = 10;    % curah hujan (mm/jam), 0 - 50
 ```
 
-Lihat [simulasi_matlab/README.md](simulasi_matlab/README.md) untuk detail.
+Jalankan (F5). Command Window langsung menampilkan:
+
+```
+=== 1) FUZZIFIKASI (derajat keanggotaan 0-1) ===
+Tinggi air  : Rendah 0.00 | Sedang 1.00 | Tinggi 0.00
+Curah hujan : Ringan 0.00 | Sedang 0.55 | Lebat  0.29
+
+=== 2) ATURAN AKTIF (IF ... AND ... THEN ...) ===
+R5  IF air Sedang AND hujan Sedang THEN Siaga  (alpha = 0.55)
+R6  IF air Sedang AND hujan Lebat  THEN Bahaya (alpha = 0.29)
+Kekuatan per status : Aman 0.00 | Siaga 0.55 | Bahaya 0.29
+
+=== HASIL ===
+Skor risiko : 62.48
+Status      : SIAGA (35 <= skor < 65)
+```
+
+Satu grafik himpunan fuzzy (trapesium & segitiga) ikut muncul. Tidak butuh
+Fuzzy Logic Toolbox; butuh MATLAB R2016b+.
+
+Detail: [simulasi_matlab/README.md](simulasi_matlab/README.md)
 
 ## Penerima Notifikasi
 
@@ -363,8 +288,8 @@ flood_fuzzy.ino                     Firmware utama: konfigurasi, fuzzy, sensor,
 kalibrasi_rain_gauge/               Sketch terpisah kalibrasi mm/tip rain gauge
 simulasi_matlab/
   flood_fuzzy_infer.m               Fungsi inferensi Mamdani (port firmware)
-  fuzzy_flood_sim.m                 Script demo + grafik simulasi
-  hasil/                            PNG hasil simulasi
+  fuzzy_flood_sim.m                 Script simulasi: ubah input di bagian atas
+  hasil/himpunan_fuzzy.png          Grafik himpunan fuzzy (trapesium & segitiga)
   README.md
 README.md
 .gitignore

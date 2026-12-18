@@ -147,6 +147,13 @@ if wantDetail
   detail.score    = scoreVec;
   detail.thAS     = thAS;
   detail.thSB     = thSB;
+  detail.ruleAlpha  = zeros(3,3);
+  for i = 1:3
+    for j = 1:3
+      detail.ruleAlpha(i,j) = min(muAir(i,1), muRain(j,1));
+    end
+  end
+  detail.ruleOutput = RULES;
   detail.MF_AIR   = MF_AIR;
   detail.MF_RAIN  = MF_RAIN;
   detail.MF_RISK  = MF_RISK;
